@@ -1456,25 +1456,15 @@
 
     syncReminderUI();
 
-    var remTapTimer = null;
     on($('remToggle'), 'click', function (e) {
       e.stopPropagation();
-      if (remTapTimer) {
-        clearTimeout(remTapTimer);
-        remTapTimer = null;
-        var pop = $('remPop');
-        if (pop && !pop.hidden) {
-          pop.hidden = true;
-          $('remToggle').setAttribute('aria-expanded', 'false');
-        } else {
-          openReminderPop();
-        }
-        return;
+      var pop = $('remPop');
+      if (pop && !pop.hidden) {
+        pop.hidden = true;
+        $('remToggle').setAttribute('aria-expanded', 'false');
+      } else {
+        openReminderPop();
       }
-      remTapTimer = setTimeout(function () {
-        remTapTimer = null;
-        setReminderOn(!state.reminderOn);
-      }, 220);
     });
 
     on($('remSwitch'), 'click', function () {
