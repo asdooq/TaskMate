@@ -1007,6 +1007,16 @@
     return changed;
   }
 
+  var swRegistration = null;
+
+  function registerSW() {
+    if (!('serviceWorker' in navigator)) return;
+    if (location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') return;
+    navigator.serviceWorker.register('sw.js').then(function (reg) {
+      swRegistration = reg;
+    }).catch(function () {});
+  }
+
   function updateNotifLabel() {
     var lbl = $('notifLabel');
     if (!lbl || !('Notification' in window)) return;
@@ -1015,7 +1025,7 @@
 
   function requestNotifPermission() {
     if (!('Notification' in window)) {
-      toast('Browser notifications are not supported here. In-app alerts will still show.', { duration: 4000 });
+      toast('On iPhone, tap Share -> Add to Home Screen first to enable alerts.', { duration: 5500 });
       return;
     }
     if (Notification.permission === 'granted') {
@@ -1025,15 +1035,29 @@
     Notification.requestPermission().then(function (perm) {
       updateNotifLabel();
       if (perm === 'granted') toast('Reminder notifications enabled.');
-      else toast('Browser notifications blocked. In-app alerts will still show.', { duration: 4000 });
+      else toast('Notifications blocked. In-app alerts will still show.', { duration: 4000 });
     });
   }
 
   function sendReminder(item, body) {
     toast(item.title + ' — ' + body, { duration: 6500 });
+    if (navigator.vibrate) {
+      try { navigator.vibrate([180, 80, 180]); } catch (e) {}
+    }
     if ('Notification' in window && Notification.permission === 'granted') {
+      var opts = { body: item.title + ' (' + body + ')', tag: 'taskmate-' + item.id, renotify: true };
+      if (swRegistration && swRegistration.showNotification) {
+        swRegistration.showNotification('TaskMate Reminder', opts).catch(function () {});
+        return;
+      }
+      if ('serviceWorker' in navigator && navigator.serviceWorker.ready) {
+        navigator.serviceWorker.ready.then(function (reg) {
+          if (reg && reg.showNotification) return reg.showNotification('TaskMate Reminder', opts);
+        }).catch(function () {});
+        return;
+      }
       try {
-        new Notification('TaskMate Reminder', { body: item.title + ' (' + body + ')' });
+        new Notification('TaskMate Reminder', opts);
       } catch (e) {}
     }
   }
@@ -1426,9 +1450,13 @@
     initTheme();
     applyModeCopy();
     setAuthMode('signin');
+    registerSW();
     updateNotifLabel();
     wire();
     setInterval(checkReminders, 30000);
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) checkReminders();
+    });
 
     if (LIVE) {
       Live.connect()
