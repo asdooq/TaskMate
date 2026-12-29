@@ -122,7 +122,6 @@
 
   function formatDueTime(dueTime) {
     if (!dueTime || !/^\d{2}:\d{2}$/.test(dueTime)) return '';
-    if (dueTime === '00:00') return '00:00 AM';
     var parts = dueTime.split(':');
     var h = parseInt(parts[0], 10);
     var m = parts[1];
@@ -131,15 +130,32 @@
     return h12 + ':' + m + ' ' + ampm;
   }
 
-  function dueTargetForToday(dueTime) {
-    if (!dueTime || !/^\d{2}:\d{2}$/.test(dueTime)) return null;
-    var parts = dueTime.split(':');
+  function dueTargetForItem(item) {
+    if (!item || !item.due_time || !/^\d{2}:\d{2}$/.test(item.due_time)) return null;
+    var parts = item.due_time.split(':');
     var h = parseInt(parts[0], 10);
     var m = parseInt(parts[1], 10);
-    var d = new Date();
-    if (h === 0 && m === 0) d.setHours(24, 0, 0, 0);
-    else d.setHours(h, m, 0, 0);
-    return d;
+    var now = new Date();
+    if (item.kind === 'daily') {
+      var d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m, 0, 0);
+      if (h === 0 && m === 0) d.setDate(d.getDate() + 1);
+      return d;
+    }
+    var base = item.created_at ? new Date(item.created_at) : now;
+    if (isNaN(base.getTime())) base = now;
+    var target = new Date(base.getFullYear(), base.getMonth(), base.getDate(), h, m, 0, 0);
+    if (target.getTime() <= base.getTime()) {
+      target.setDate(target.getDate() + 1);
+    }
+    return target;
+  }
+
+  function isTimePastToday(dueTime) {
+    if (!dueTime || dueTime === '00:00' || !/^\d{2}:\d{2}$/.test(dueTime)) return false;
+    var parts = dueTime.split(':');
+    var now = new Date();
+    var t = new Date(now.getFullYear(), now.getMonth(), now.getDate(), parseInt(parts[0], 10), parseInt(parts[1], 10), 0, 0);
+    return t.getTime() <= now.getTime();
   }
 
   function todayLabel() {
@@ -480,6 +496,7 @@
     back: '<svg viewBox="0 0 24 24" fill="none"><path d="M19 12H5m0 0 6-6m-6 6 6 6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     next: '<svg viewBox="0 0 24 24" fill="none"><path d="M5 12h14m0 0-6-6m6 6-6 6" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     check: '<svg viewBox="0 0 24 24" fill="none"><path d="m5 12.5 4.5 4.5L19 7" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    edit: '<svg viewBox="0 0 24 24" fill="none"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     bell: '<svg viewBox="0 0 24 24" fill="none"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>',
     del: '<svg viewBox="0 0 24 24" fill="none"><path d="M6 7h12M9.5 7V5.5A1.5 1.5 0 0 1 11 4h2a1.5 1.5 0 0 1 1.5 1.5V7M8 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h3.4A1.5 1.5 0 0 0 15.2 19L16 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>'
   };
@@ -514,14 +531,15 @@
         : '<span class="badge">Daily</span>';
     }
     if (item.due_time && item.status !== 'done') {
-      var target = dueTargetForToday(item.due_time);
+      var target = dueTargetForItem(item);
       var urgent = target && (target.getTime() - Date.now() <= 3600000);
       badges += '<span class="badge ' + (urgent ? 'urgent' : 'due') + '">Due ' + escapeHtml(formatDueTime(item.due_time)) + '</span>';
     }
 
     var actions = '';
+    actions += '<button class="act" type="button" data-act="edit" title="Edit task" aria-label="Edit task">' + ICONS.edit + '</button>';
     if (item.status !== 'done') {
-      var remLabel = item.due_time ? 'Turn off reminder' : 'Turn on reminder (00:00 AM)';
+      var remLabel = item.due_time ? 'Turn off reminder' : 'Turn on reminder (12:00 AM)';
       actions += '<button class="act' + (item.due_time ? ' rem-on' : '') + '" type="button" data-act="rem" title="' + remLabel + '" aria-label="' + remLabel + '">' + ICONS.bell + '</button>';
     }
     if (item.status !== 'todo') {
@@ -629,13 +647,16 @@
     return local.replace(/\b\w/g, function (c) { return c.toUpperCase(); });
   }
 
+  var lastHeroKey = '';
+
   function renderHero() {
     var t = $('todayLabel');
     if (t) t.textContent = todayLabel();
     var g = $('greeting');
-    if (!g) return;
     var hour = new Date().getHours();
     var part = hour < 12 ? 'Morning' : hour < 17 ? 'Afternoon' : 'Evening';
+    lastHeroKey = todayKey() + ':' + part;
+    if (!g) return;
     g.textContent = part + ', ' + displayName();
   }
 
@@ -787,7 +808,14 @@
     return null;
   }
 
-  function addItem(title, status, kind, dueTime) {
+  var pendingAdds = {};
+
+  function runAfterPendingAdd(id, fn) {
+    if (pendingAdds[id]) return pendingAdds[id].then(fn);
+    return fn();
+  }
+
+  function addItem(title, status, kind, dueTime, restoreInput) {
     title = String(title || '').replace(/\s+/g, ' ').trim();
     if (!title) return;
     status = COLUMNS.indexOf(status) > -1 ? status : 'todo';
@@ -803,13 +831,14 @@
       due_time: dueTime,
       created_at: now,
       updated_at: now,
-      done_at: status === 'done' ? now : null
+      done_at: status === 'done' ? now : null,
+      _dirty: false
     };
     state.items.push(temp);
     renderBoard(true);
     renderStats();
 
-    db.add({
+    var req = db.add({
       id: temp.id,
       title: temp.title,
       status: temp.status,
@@ -819,17 +848,30 @@
       user_id: temp.user_id
     })
       .then(function (row) {
+        delete pendingAdds[temp.id];
         if (!row) return;
-        state.items = state.items.map(function (i) { return i.id === temp.id ? Object.assign({}, i, row) : i; });
+        state.items = state.items.map(function (i) {
+          if (i.id !== temp.id) return i;
+          if (i._dirty) return i;
+          return Object.assign({}, i, row);
+        });
         renderStats();
         checkReminders();
       })
       .catch(function (e) {
+        delete pendingAdds[temp.id];
         state.items = state.items.filter(function (i) { return i.id !== temp.id; });
         renderBoard();
         renderStats();
+        if (restoreInput && !restoreInput.value) {
+          restoreInput.value = title;
+          restoreInput.focus();
+        }
         toast('Could not save that task. ' + friendlyError(e), { error: true });
+        throw e;
       });
+    pendingAdds[temp.id] = req;
+    req.catch(function () {});
   }
 
   function moveItem(id, dir) {
@@ -839,6 +881,8 @@
     var next = COLUMNS[idx + dir];
     if (!next) return;
     var was = item.status;
+    var wasDoneAt = item.done_at;
+    item._dirty = true;
 
     morph(function () {
       item.status = next;
@@ -851,15 +895,73 @@
     if (next === 'done') toast('Marked as done. That felt good.', { duration: 2200 });
     else toast('Moved to ' + LABEL[next], { duration: 1600 });
 
-    db.setStatus(id, next)
+    runAfterPendingAdd(id, function () {
+      return db.setStatus(id, next);
+    })
       .then(function (row) { if (row) Object.assign(item, row); })
       .catch(function (e) {
         item.status = was;
-        item.done_at = null;
+        item.done_at = wasDoneAt;
         renderBoard();
         renderStats();
         toast('Could not move that task. ' + friendlyError(e), { error: true });
       });
+  }
+
+  function editItemTitle(id, nextTitle) {
+    var item = findItem(id);
+    if (!item) return;
+    nextTitle = String(nextTitle || '').replace(/\s+/g, ' ').trim();
+    if (!nextTitle || nextTitle === item.title) {
+      renderBoard();
+      return;
+    }
+    var was = item.title;
+    item._dirty = true;
+    item.title = nextTitle;
+    item.updated_at = new Date().toISOString();
+    renderBoard();
+
+    runAfterPendingAdd(id, function () {
+      return db.update(id, { title: nextTitle });
+    })
+      .then(function (row) { if (row) Object.assign(item, row); })
+      .catch(function (e) {
+        item.title = was;
+        renderBoard();
+        toast('Could not rename that task. ' + friendlyError(e), { error: true });
+      });
+  }
+
+  function startEdit(id) {
+    var item = findItem(id);
+    if (!item) return;
+    var card = board.querySelector('.card[data-id="' + id + '"]');
+    if (!card) return;
+    var titleEl = card.querySelector('.card-title');
+    if (!titleEl || card.querySelector('.card-edit-input')) return;
+
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'card-edit-input';
+    input.maxLength = 200;
+    input.value = item.title;
+    titleEl.replaceWith(input);
+    input.focus();
+    input.select();
+
+    var done = false;
+    function finish(save) {
+      if (done) return;
+      done = true;
+      if (save) editItemTitle(id, input.value);
+      else renderBoard();
+    }
+    input.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+      else if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    });
+    input.addEventListener('blur', function () { finish(true); });
   }
 
   function restoreItem(item, index) {
@@ -876,6 +978,9 @@
       done_at: item.done_at,
       user_id: item.user_id
     }).catch(function (e) {
+      state.items = state.items.filter(function (i) { return i.id !== item.id; });
+      renderBoard();
+      renderStats();
       toast('Could not restore that task. ' + friendlyError(e), { error: true });
     });
   }
@@ -885,11 +990,14 @@
     if (!item || item.status === 'done') return;
     var was = item.due_time || null;
     var next = was ? null : '00:00';
+    item._dirty = true;
     item.due_time = next;
     renderBoard();
-    toast(next ? 'Reminder turned on (00:00 AM).' : 'Reminder turned off.');
+    toast(next ? 'Reminder turned on (12:00 AM).' : 'Reminder turned off.');
 
-    db.update(id, { due_time: next })
+    runAfterPendingAdd(id, function () {
+      return db.update(id, { due_time: next });
+    })
       .then(function (row) { if (row) Object.assign(item, row); })
       .catch(function (e) {
         item.due_time = was;
@@ -909,14 +1017,19 @@
       renderStats();
     });
 
-    db.remove(id).catch(function (e) {
+    runAfterPendingAdd(id, function () {
+      return db.remove(id);
+    }).then(function () {
+      toast('Task deleted', {
+        action: 'Undo',
+        duration: 5000,
+        onAction: function () { restoreItem(item, index); }
+      });
+    }).catch(function (e) {
+      state.items.splice(Math.min(index, state.items.length), 0, item);
+      renderBoard();
+      renderStats();
       toast('Could not delete that task. ' + friendlyError(e), { error: true });
-    });
-
-    toast('Task deleted', {
-      action: 'Undo',
-      duration: 5000,
-      onAction: function () { restoreItem(item, index); }
     });
   }
 
@@ -931,16 +1044,27 @@
       renderStats();
     });
 
-    gone.forEach(function (i) {
-      db.remove(i.id).catch(function () {});
-    });
-
-    toast(gone.length + (gone.length === 1 ? ' task' : ' tasks') + ' cleared from done', {
-      action: 'Undo',
-      duration: 6000,
-      onAction: function () {
-        gone.forEach(function (item, n) { restoreItem(item, positions[n]); });
+    var failed = [];
+    Promise.all(gone.map(function (i, n) {
+      return runAfterPendingAdd(i.id, function () { return db.remove(i.id); })
+        .catch(function () { failed.push({ item: i, pos: positions[n] }); });
+    })).then(function () {
+      if (failed.length) {
+        failed.forEach(function (f) {
+          state.items.splice(Math.min(f.pos, state.items.length), 0, f.item);
+        });
+        renderBoard();
+        renderStats();
+        toast('Could not clear ' + failed.length + (failed.length === 1 ? ' task.' : ' tasks.'), { error: true });
+        return;
       }
+      toast(gone.length + (gone.length === 1 ? ' task' : ' tasks') + ' cleared from done', {
+        action: 'Undo',
+        duration: 6000,
+        onAction: function () {
+          gone.forEach(function (item, n) { restoreItem(item, positions[n]); });
+        }
+      });
     });
   }
 
@@ -1063,25 +1187,29 @@
   }
 
   function checkReminders() {
-    if (!state.user || !state.items.length) return;
+    if (!state.user) return;
+    var hour = new Date().getHours();
+    var part = hour < 12 ? 'Morning' : hour < 17 ? 'Afternoon' : 'Evening';
+    if (lastHeroKey !== todayKey() + ':' + part) renderHero();
+    if (!state.items.length) return;
     if (resetDailyTasks()) {
       renderBoard();
       renderStats();
     }
     var now = Date.now();
-    var day = todayKey();
     var updated = false;
 
     state.items.forEach(function (item) {
       if (item.status === 'done' || !item.due_time) return;
-      var target = dueTargetForToday(item.due_time);
+      var target = dueTargetForItem(item);
       if (!target) return;
+      var targetDay = target.getFullYear() + '-' + (target.getMonth() + 1) + '-' + target.getDate();
       var msLeft = target.getTime() - now;
-      var key = item.id + ':' + day;
+      var key = item.id + ':' + targetDay + ':' + item.due_time;
       var last = reminderLog[key] || 0;
 
       if (msLeft <= 0) {
-        if (msLeft > -10 * 60000 && now - last >= 10 * 60000) {
+        if (msLeft > -15 * 60000 && (!last || now - last >= 15 * 60000)) {
           reminderLog[key] = now;
           updated = true;
           sendReminder(item, 'Due now (' + formatDueTime(item.due_time) + ')');
@@ -1289,6 +1417,17 @@
       all('.ampm-btn').forEach(function (b) {
         b.classList.toggle('active', b.getAttribute('data-ampm') === customAMPM);
       });
+
+      var warn = $('remWarn');
+      if (warn) {
+        if (state.reminderOn && isTimePastToday(state.dueTime)) {
+          warn.textContent = formatDueTime(state.dueTime) + ' already passed today — will remind tomorrow.';
+          warn.hidden = false;
+        } else {
+          warn.hidden = true;
+          warn.textContent = '';
+        }
+      }
     }
 
     function setReminderOn(on) {
@@ -1391,8 +1530,16 @@
       var act = btn.getAttribute('data-act');
       if (act === 'next') moveItem(id, 1);
       else if (act === 'back') moveItem(id, -1);
+      else if (act === 'edit') startEdit(id);
       else if (act === 'rem') toggleReminder(id);
       else if (act === 'del') deleteItem(id);
+    });
+
+    on(board, 'dblclick', function (e) {
+      var titleEl = e.target.closest ? e.target.closest('.card-title') : null;
+      if (!titleEl) return;
+      var card = titleEl.closest('.card');
+      if (card) startEdit(card.getAttribute('data-id'));
     });
 
     all('.composer').forEach(function (form) {
@@ -1403,7 +1550,10 @@
         if (dueTime && 'Notification' in window && Notification.permission === 'default') {
           Notification.requestPermission().then(updateNotifLabel);
         }
-        addItem(input.value, 'todo', state.selectedKind, dueTime);
+        if (dueTime && isTimePastToday(dueTime)) {
+          toast(formatDueTime(dueTime) + ' already passed today — scheduled for tomorrow.', { duration: 4000 });
+        }
+        addItem(input.value, 'todo', state.selectedKind, dueTime, input);
         input.value = '';
         if ($('remPop')) {
           $('remPop').hidden = true;
